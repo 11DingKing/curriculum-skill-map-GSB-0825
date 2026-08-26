@@ -1,0 +1,10 @@
+[package]
+name = "curriculum-core"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Pure, I/O-free domain logic for the versioned curriculum skill map"
+
+[dependencies]
+serde = { workspace = true }

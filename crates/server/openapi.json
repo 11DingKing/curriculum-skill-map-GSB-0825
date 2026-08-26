@@ -1,0 +1,657 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Versioned Curriculum Skill Map API",
+    "version": "0.1.0",
+    "description": "版本化课程能力映射服务：岗位能力图、课程成果、先修图、实践/理论学时与外部行业标准。导入新版本时校验引用完整性与双图无环；已发布版本不可修改，只能派生下一版；支持版本 diff（能力增减、覆盖课程变化、实践学时比例变化、受影响岗位路径）。"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "健康检查",
+        "responses": {
+          "200": {
+            "description": "服务存活"
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "summary": "OpenAPI 文档（本文件）",
+        "responses": {
+          "200": {
+            "description": "OpenAPI JSON"
+          }
+        }
+      }
+    },
+    "/versions": {
+      "get": {
+        "summary": "列出所有版本",
+        "responses": {
+          "200": {
+            "description": "版本列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VersionInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "导入新版本（草稿）。先做引用完整性与双图无环校验，失败返回 400 与校验报告；版本号已存在返回 409。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Catalog"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "草稿已创建"
+          },
+          "400": {
+            "description": "校验失败（重复节点 / 悬空引用 / 环）"
+          },
+          "409": {
+            "description": "版本号已存在"
+          }
+        }
+      }
+    },
+    "/versions/{version}": {
+      "get": {
+        "summary": "获取版本快照",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "版本快照",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "版本不存在"
+          }
+        }
+      }
+    },
+    "/versions/{version}/publish": {
+      "post": {
+        "summary": "发布草稿（原子 compare-and-set；并发发布只有一个成功，另一个返回 409）",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已发布",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "版本不存在"
+          },
+          "409": {
+            "description": "版本已发布（不可修改）"
+          }
+        }
+      }
+    },
+    "/versions/{version}/derive": {
+      "post": {
+        "summary": "从已发布版本派生下一版草稿",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "new_version"
+                ],
+                "properties": {
+                  "new_version": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "派生草稿已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "源版本不存在"
+          },
+          "409": {
+            "description": "源版本不是已发布版本 / 新版本号已存在"
+          }
+        }
+      }
+    },
+    "/versions/{version}/coverage": {
+      "get": {
+        "summary": "覆盖报告：每项毕业能力的覆盖课程、能力缺口（severity 降序、skill_code 升序）、实践学时比例（整数分钟、四舍五入）",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "覆盖报告",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "版本不存在"
+          }
+        }
+      }
+    },
+    "/diff": {
+      "get": {
+        "summary": "比较两个版本：能力增减、覆盖课程变化、实践学时比例变化、受影响岗位路径",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "版本差异",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionDiff"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "任一版本不存在"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "VersionInfo": {
+        "type": "object",
+        "required": [
+          "version",
+          "status"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "example": "v1"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "derived_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Catalog": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "derived_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "name"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "name",
+                "level"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "example": "PLC-L3"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4
+                }
+              }
+            }
+          },
+          "role_skills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role_code": {
+                  "type": "string"
+                },
+                "skill_code": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "skill_deps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "skill_code": {
+                  "type": "string"
+                },
+                "requires_code": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "courses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "name",
+                "theory_minutes",
+                "practice_minutes"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "example": "COURSE-PLC-201"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "theory_minutes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "practice_minutes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "course_code": {
+                  "type": "string"
+                },
+                "skill_code": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "prereqs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "course_code": {
+                  "type": "string"
+                },
+                "requires_code": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "standards": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "name"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "standard_skills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "standard_code": {
+                  "type": "string"
+                },
+                "skill_code": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CoverageReport": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "skill_coverage": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "skill_code": {
+                  "type": "string"
+                },
+                "course_codes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "description": "按 severity 降序、skill_code 升序稳定排列",
+            "items": {
+              "type": "object",
+              "properties": {
+                "skill_code": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "critical",
+                    "major"
+                  ]
+                },
+                "affected_roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "affected_paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "role_code": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "practice_ratio": {
+            "type": "object",
+            "properties": {
+              "practice_minutes": {
+                "type": "integer"
+              },
+              "theory_minutes": {
+                "type": "integer"
+              },
+              "total_minutes": {
+                "type": "integer"
+              },
+              "counted_courses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "percent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          }
+        }
+      },
+      "VersionDiff": {
+        "type": "object",
+        "properties": {
+          "from_version": {
+            "type": "string"
+          },
+          "to_version": {
+            "type": "string"
+          },
+          "added_skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removed_skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "coverage_changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "skill_code": {
+                  "type": "string"
+                },
+                "added_courses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "removed_courses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "practice_ratio": {
+            "type": "object",
+            "properties": {
+              "from_percent": {
+                "type": "integer"
+              },
+              "to_percent": {
+                "type": "integer"
+              },
+              "delta_percent": {
+                "type": "integer"
+              },
+              "from_practice_minutes": {
+                "type": "integer"
+              },
+              "from_total_minutes": {
+                "type": "integer"
+              },
+              "to_practice_minutes": {
+                "type": "integer"
+              },
+              "to_total_minutes": {
+                "type": "integer"
+              }
+            }
+          },
+          "affected_paths": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role_code": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "gap_skill": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "critical",
+                    "major"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
